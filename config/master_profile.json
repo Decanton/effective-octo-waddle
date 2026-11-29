@@ -864,8 +864,10 @@
     "high_school_mathematics": "A",
     "high_school_language": "A",
     "degree_result": "Second Class Honours, Upper Division (Kenya uses the UK classification, so this is a 2:1), BSc Mechanical Engineering, University of Nairobi, 2024",
-    "_school_results": "Kelly, 2026-11-24: As in all high-school subjects; BSc Mechanical Engineering Second Class Upper; ALX software engineering and data science certifications with distinction.",
-    "certification_results": "Distinction (ALX Software Engineering and Data Science certifications)"
+    "_school_results": "Kelly, 2026-11-24: As in all high-school subjects; BSc Mechanical Engineering Second Class Upper; ALX software engineering and data science certifications with distinction. 2026-11-29: Kelly said 'yes' to 6 companies since graduating and to KCSE as the evidence. Ranks (Top X%) not given yet.",
+    "certification_results": "Distinction (ALX Software Engineering and Data Science certifications)",
+    "companies_since_graduation": 6,
+    "high_school_evidence": "Kenya Certificate of Secondary Education (KCSE): grade A in Mathematics and grade A in languages (English and Kiswahili)."
   },
   "ranking_weights": {
     "fit": 0.55,
