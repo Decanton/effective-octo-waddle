@@ -517,3 +517,29 @@ def test_canonical_questionnaire_never_guessed():
     assert n.value != "Bachelor's degree"
     assert ae.pick_option(rank, "A") is None
     assert ask("How did you perform in mathematics at high school?", "combobox").value is None  # options unread
+
+
+def test_repeat_found_by_where_it_is_sent_and_swapped_titles(tmp_path):
+    from src import database as db
+    from src.automation import company_rules
+    from src.discovery.common import fix_title_company
+    from src.workspace import ensure_workspace
+    from tests.test_step4 import _staged
+    assert company_rules.employer_key("mailto:belonging@booksy.com") == "booksy"
+    assert company_rules.employer_key("https://apply.workable.com/booksy-1/j/ABC123/") == "booksy"
+    assert company_rules.employer_key("mailto:hr@gmail.com") == ""
+    assert fix_title_company("Jobs similar to", "Web Developer Cum SEO Expert") == ("Web Developer Cum SEO Expert", None)
+    ws = ensure_workspace(tmp_path / "JobSprintAgent")
+    db.init_db(ws.db_path)
+    with db.session(ws.db_path) as c:
+        old = _staged(c, "mailto:belonging@booksy.com", title="Senior Data Engineer")
+        c.execute("UPDATE staged_forms SET state = 'SUBMITTED', submitted_at = ? WHERE id = ?", (db.now_iso(), old))
+        c.execute("UPDATE jobs SET company = 'Be Unique Beauty'")
+        rep = _staged(c, "https://apply.workable.com/booksy-1/j/ABC123/", title="Senior Data Engineer")
+        c.execute("UPDATE jobs SET company = 'Booksy' WHERE id = (SELECT job_id FROM staged_forms WHERE id = ?)", (rep,))
+        odd = _staged(c, "mailto:connect@digitalmasterminds.online", title="Jobs similar to")
+        c.execute("UPDATE jobs SET company = 'Web Developer Cum SEO Expert' WHERE id = (SELECT job_id FROM staged_forms WHERE id = ?)", (odd,))
+        assert company_rules.prune_ready(c, {"default": {"max": 3, "days": 60}}) == 1
+        assert c.execute("SELECT state FROM staged_forms WHERE id = ?", (rep,)).fetchone()[0] == "SKIPPED"
+        assert c.execute("SELECT j.title FROM jobs j JOIN staged_forms s ON s.job_id = j.id WHERE s.id = ?", (odd,)).fetchone()[0] \
+            == "Web Developer Cum SEO Expert"

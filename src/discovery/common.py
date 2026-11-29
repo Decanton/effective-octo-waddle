@@ -52,16 +52,28 @@ def clean_title(title: str | None) -> str:
     return t.lstrip("@:- ").strip()
 
 
+FURNITURE = re.compile(r"^\s*((jobs? )?similar (jobs? )?to\b|@)", re.I)
+
+
+def fix_title_company(title: str | None, company: str | None) -> tuple[str, str | None]:
+    """Clean both; when a board put the role in the company field ('Jobs similar to' / 'Web Developer'),
+    move it back."""
+    raw_title = " ".join(unescape(title or "").split())
+    t = clean_title(title)
+    c = unescape(company).strip() if company else None
+    if c and FURNITURE.match(c):
+        c = None
+    if not t and FURNITURE.match(raw_title) and c:
+        t, c = c, None
+    return t, c
+
+
 def new_job(**kw) -> dict:
     """Normalise a job record so every fetcher returns the same fields."""
     keys = ("source", "external_id", "url", "apply_url", "title", "company", "location",
             "is_remote", "description", "posted_at", "age_hours", "applicant_count", "track")
     job = {k: kw.get(k) for k in keys}
-    job["title"] = clean_title(job["title"])
-    if job["company"]:
-        job["company"] = unescape(job["company"]).strip()
-        if re.match(r"(jobs? )?similar (jobs? )?to\b|^@", job["company"], re.I):
-            job["company"] = None
+    job["title"], job["company"] = fix_title_company(job["title"], job["company"])
     job["apply_url"] = job["apply_url"] or job["url"]
     if job["is_remote"] is None:
         blob = f"{job['title']} {job['location'] or ''}".lower()

@@ -19,6 +19,13 @@ def create_app(ws) -> FastAPI:
     from .. import updater
     _started, _commit = time.time(), updater.installed()  # the code this process is running
     app = FastAPI(title="Job Sprint review", docs_url=None, redoc_url=None)
+    try:  # forms that must not go (repeats, over a company's limit) leave the list when the page starts
+        from ..automation.company_rules import prune_ready
+        from ..settings import load_settings
+        with db.session(ws.db_path) as _c:
+            prune_ready(_c, load_settings().get("company_limits"))
+    except Exception:
+        pass
 
     def _inside_ws(p: str) -> Path:
         path = Path(p).resolve()
@@ -59,10 +66,8 @@ def create_app(ws) -> FastAPI:
             if d["company"] and key in seen:  # the same job found under two links: show it once
                 continue
             seen.add(key)
-            from ..discovery.common import clean_title
-            d["title"] = clean_title(d["title"])  # rows saved before titles were cleaned
-            if d["company"] and d["company"].lower().startswith(("jobs similar", "similar")):
-                d["company"] = None
+            from ..discovery.common import fix_title_company
+            d["title"], d["company"] = fix_title_company(d["title"], d["company"])  # rows saved before the clean-up
             d["answers"] = json.loads(d.pop("answers_json") or "[]")
             d["missing"] = json.loads(d.pop("missing_json") or "[]")
             d["has_shot"] = bool(d.pop("shot"))

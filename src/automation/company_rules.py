@@ -22,9 +22,27 @@ def norm_title(title: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
 
 
+ATS_SLUG = re.compile(r"(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|"
+                      r"breezy\.hr|bamboohr\.com|teamtailor\.com)/(?:j/|jobs/|embed/job_app\?for=)?([a-z0-9_-]+)", re.I)
+GENERIC_MAIL = {"gmail", "yahoo", "outlook", "hotmail", "live", "icloud", "proton", "protonmail", "aol", "mail", "ymail"}
+
+
+def employer_key(url: str | None) -> str:
+    """Who the application goes to, read from where it's sent: the email's domain or the job board's
+    company slug (belonging@booksy.com and apply.workable.com/booksy-1 are both 'booksy')."""
+    u = (url or "").lower()
+    if u.startswith("mailto:"):
+        dom = u[7:].split("?")[0].split("@")[-1]
+        parts = [p for p in dom.split(".") if p not in ("co", "com", "ac", "or", "ke", "org", "net", "io", "uk", "online", "careers", "jobs")]
+        key = parts[-1] if parts else ""
+        return "" if key in GENERIC_MAIL else key
+    m = ATS_SLUG.search(u)
+    return re.sub(r"-\d+$", "", m.group(1)) if m else ""
+
+
 def _sent_rows(conn, exclude_job: int | None = None):
     return conn.execute(
-        "SELECT j.id, j.company, j.title, COALESCE(s.submitted_at, s.created_at) AS at FROM staged_forms s "
+        "SELECT j.id, j.company, j.title, s.form_url, COALESCE(s.submitted_at, s.created_at) AS at FROM staged_forms s "
         "JOIN jobs j ON j.id = s.job_id WHERE s.state IN ('SUBMITTED','SENT_UNCONFIRMED') AND j.id != ?",
         (exclude_job or -1,)).fetchall()
 
@@ -32,9 +50,15 @@ def _sent_rows(conn, exclude_job: int | None = None):
 def already_applied(conn, job: dict) -> bool:
     """The same role at the same company was already sent (from any site or by email)."""
     c, t = norm_company(job.get("company")), norm_title(job.get("title"))
-    if not c or not t:
+    k = employer_key(job.get("form_url"))
+    if not t:
         return False
-    return any(norm_company(r["company"]) == c and norm_title(r["title"]) == t for r in _sent_rows(conn, job.get("id")))
+    for r in _sent_rows(conn, job.get("id")):
+        if norm_title(r["title"]) != t:
+            continue
+        if (c and norm_company(r["company"]) == c) or (k and employer_key(r["form_url"]) == k):
+            return True
+    return False
 
 
 def limit_for(company: str | None, cfg: dict | None) -> tuple[int, int]:
@@ -72,9 +96,17 @@ def prune_ready(conn, cfg: dict | None) -> int:
     """Forms waiting on the review page that must not go: repeats of a role already sent, and those
     over a company's limit (the best-ranked ones are kept). Marked skipped, with the reason."""
     rows = conn.execute(
-        "SELECT s.id, s.job_id, j.company, j.title FROM staged_forms s JOIN jobs j ON j.id = s.job_id "
+        "SELECT s.id, s.job_id, s.form_url, j.company, j.title FROM staged_forms s JOIN jobs j ON j.id = s.job_id "
         "WHERE s.state = 'READY_TO_SUBMIT' AND s.id = (SELECT MAX(id) FROM staged_forms WHERE job_id = s.job_id) "
         "ORDER BY j.priority_score DESC").fetchall()
+    from ..discovery.common import fix_title_company
+    fixed = []
+    for r in rows:  # titles saved before the clean-up existed ('Jobs similar to')
+        t, c = fix_title_company(r["title"], r["company"])
+        if (t, c) != (r["title"], r["company"]):
+            conn.execute("UPDATE jobs SET title = ?, company = ? WHERE id = ?", (t, c, r["job_id"]))
+        fixed.append({**dict(r), "title": t, "company": c})
+    rows = fixed
     kept: dict[str, int] = {}
     seen, n = set(), 0
     for r in rows:
@@ -83,7 +115,7 @@ def prune_ready(conn, cfg: dict | None) -> int:
         why = None
         if c and key in seen:
             why = "same role as another form waiting for you"
-        elif already_applied(conn, {"id": r["job_id"], "company": r["company"], "title": r["title"]}):
+        elif already_applied(conn, {"id": r["job_id"], "company": r["company"], "title": r["title"], "form_url": r["form_url"]}):
             why = "already applied to this role (found again on another site)"
         elif c:
             mx, days = limit_for(r["company"], cfg)

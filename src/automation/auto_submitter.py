@@ -119,7 +119,7 @@ def run(ws, settings: dict | None = None, submit_fn=None, approved: bool = False
     for row in rows:
         key = (company_rules.norm_company(row["company"]), company_rules.norm_title(row["title"]))
         if row["company"]:  # never send one role twice, and keep to each company's limit
-            job = {"id": row["job_id"], "company": row["company"], "title": row["title"]}
+            job = {"id": row["job_id"], "company": row["company"], "title": row["title"], "form_url": row["form_url"]}
             with db.session(ws.db_path) as conn:
                 why = "already sent (same role)" if key in done_keys else company_rules.blocked(conn, job, company_limits)
                 if why:
