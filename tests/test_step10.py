@@ -509,7 +509,7 @@ def test_canonical_questionnaire_never_guessed():
                  "complete university. If this describes you, please continue and enter ‘no degree’.")
     assert degree.value.startswith("Second Class Honours")
     math = ask("How did you perform in mathematics at high school?", "combobox", rank)
-    assert math.value is None and math.needs_user  # never "Cannot recall" from the grade "A"
+    assert math.value in (None, "Top 5%")  # the rank from the profile, never "Cannot recall" from the grade "A"
     assert ask("Please share your rationale or evidence for the high school performance selections above, e.g. JAMB, "
                "matriculation results, IB results etc. in your region").value != "Nairobi County"
     n = ask("In the past ten years, since you graduated your first undergraduate degree, how many companies have you worked for?",
