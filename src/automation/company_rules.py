@@ -27,6 +27,10 @@ ATS_SLUG = re.compile(r"(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|s
 GENERIC_MAIL = {"gmail", "yahoo", "outlook", "hotmail", "live", "icloud", "proton", "protonmail", "aol", "mail", "ymail"}
 
 
+GENERAL_CALL = re.compile(r"submit (your )?cvs?|cv (drop|bank|call)|general (application|recruitment)|new recruitment|"
+                          r"\(\s*\d+\s+vacancies\s*\)|\b\d+\s+vacancies\b|multiple (positions|vacancies)", re.I)
+
+
 def employer_key(url: str | None) -> str:
     """Who the application goes to, read from where it's sent: the email's domain or the job board's
     company slug (belonging@booksy.com and apply.workable.com/booksy-1 are both 'booksy')."""
@@ -108,13 +112,22 @@ def prune_ready(conn, cfg: dict | None) -> int:
         fixed.append({**dict(r), "title": t, "company": c})
     rows = fixed
     kept: dict[str, int] = {}
-    seen, n = set(), 0
+    seen, n, mailed = set(), 0, set()
     for r in rows:
         c = norm_company(r["company"])
         key = (c, norm_title(r["title"]))
-        why = None
-        if c and key in seen:
+        why, to_manual = None, False
+        t = norm_title(r["title"])
+        url = (r["form_url"] or "").lower()
+        ek = employer_key(url)
+        if c and key in seen or (t, url) in seen or (ek and (ek, t) in seen):
             why = "same role as another form waiting for you"
+        elif GENERAL_CALL.search(r["title"] or ""):
+            why, to_manual = "a general CV call or a list of vacancies, not one role: apply yourself if it fits", True
+        elif url.startswith("mailto:") and (url in mailed or conn.execute(
+                "SELECT 1 FROM staged_forms WHERE lower(form_url) = ? AND state IN ('SUBMITTED','SENT_UNCONFIRMED') "
+                "AND submitted_at >= datetime('now', '-14 days') LIMIT 1", (url,)).fetchone()):
+            why = "the same recruiter inbox already has an application from you in this batch"
         elif already_applied(conn, {"id": r["job_id"], "company": r["company"], "title": r["title"], "form_url": r["form_url"]}):
             why = "already applied to this role (found again on another site)"
         elif c:
@@ -122,11 +135,14 @@ def prune_ready(conn, cfg: dict | None) -> int:
             if sent_recently(conn, r["company"], days) + kept.get(c, 0) >= mx:
                 why = f"{r['company']} limit: at most {mx} applications in {days} days"
         if why:
-            conn.execute("UPDATE staged_forms SET state = 'SKIPPED', error = ? WHERE id = ?", (why, r["id"]))
-            conn.execute("UPDATE jobs SET status = 'SKIPPED', status_reason = ? WHERE id = ?", (why, r["job_id"]))
+            state = "MANUAL_APPLY" if to_manual else "SKIPPED"
+            conn.execute("UPDATE staged_forms SET state = ?, error = ? WHERE id = ?", (state, why, r["id"]))
+            conn.execute("UPDATE jobs SET status = ?, status_reason = ? WHERE id = ?", (state, why, r["job_id"]))
             n += 1
             continue
-        seen.add(key)
+        seen.update({key, (t, url)} | ({(ek, t)} if ek else set()))
+        if url.startswith("mailto:"):
+            mailed.add(url)
         if c:
             kept[c] = kept.get(c, 0) + 1
     return n

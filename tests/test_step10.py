@@ -543,3 +543,27 @@ def test_repeat_found_by_where_it_is_sent_and_swapped_titles(tmp_path):
         assert c.execute("SELECT state FROM staged_forms WHERE id = ?", (rep,)).fetchone()[0] == "SKIPPED"
         assert c.execute("SELECT j.title FROM jobs j JOIN staged_forms s ON s.job_id = j.id WHERE s.id = ?", (odd,)).fetchone()[0] \
             == "Web Developer Cum SEO Expert"
+
+
+def test_waiting_list_cleanup_tonight(tmp_path):
+    from src import database as db
+    from src.automation import company_rules
+    from src.automation.email_apply import blocked_recipient
+    from src.workspace import ensure_workspace
+    from tests.test_step4 import _staged
+    assert blocked_recipient("icthelpdesk@kemri.go.ke")
+    ws = ensure_workspace(tmp_path / "JobSprintAgent")
+    db.init_db(ws.db_path)
+    with db.session(ws.db_path) as c:
+        a = _staged(c, "https://jobs.lever.co/m-kopa/1", title="Senior Backend Engineer II", prio=0.9)
+        b = _staged(c, "https://jobs.lever.co/m-kopa/1?lever-source=x", title="Senior Backend Engineer II", prio=0.8)
+        c.execute("UPDATE jobs SET company = 'M' WHERE id = (SELECT job_id FROM staged_forms WHERE id = ?)", (b,))
+        r1 = _staged(c, "mailto:recruitment@spoonconsulting.com", title="AI Engineer", prio=0.7)
+        r2 = _staged(c, "mailto:recruitment@spoonconsulting.com?2", title="Software Engineer", prio=0.6)
+        c.execute("UPDATE staged_forms SET form_url = 'mailto:recruitment@spoonconsulting.com' WHERE id = ?", (r2,))
+        g = _staged(c, "mailto:principal@bukuracollege.ac.ke", title="Submit CVs – New Recruitment", prio=0.5)
+        v = _staged(c, "https://onacrefund.org/jobs", title="One Acre Fund (13 Vacancies)", prio=0.4)
+        company_rules.prune_ready(c, {"default": {"max": 99, "days": 60}})
+        st = dict(c.execute("SELECT id, state FROM staged_forms"))
+    assert sorted([st[a], st[b]]) == sorted([st[r1], st[r2]]) == ["READY_TO_SUBMIT", "SKIPPED"]  # one of each pair stays
+    assert st[g] == st[v] == "MANUAL_APPLY"

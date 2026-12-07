@@ -35,7 +35,8 @@ BAD_ANYWHERE = re.compile(r"accommodat|accessib|disabilit|privacy|gdpr|no-?reply
                           r"belonging|diversity|inclusion|\bdei\b|"
                           r"whistle|compliance|legal|security|billing|invoice|press|media|webmaster", re.I)
 BAD_LOCAL = re.compile(r"^(no-?reply|do-?not-?reply|privacy|gdpr|dpo|legal|abuse|support|help|press|media|"
-                       r"accommodations?|accessibility|disability|webmaster|unsubscribe|security|billing|sales)", re.I)
+                       r"accommodations?|accessibility|disability|webmaster|unsubscribe|security|billing|sales|"
+                       r"ict ?help|it ?help|helpdesk|service ?desk|ict ?support|it ?support)", re.I)
 BAD_DOMAIN = ("example.com", "example.org", "domain.com", "email.com", "sentry.io", "wixpress.com", "linkedin.com",
               "greenhouse.io", "lever.co", "ashbyhq.com", "indeed.com", "glassdoor.com",
               # job sites and blogs that list jobs: their own addresses never take applications
