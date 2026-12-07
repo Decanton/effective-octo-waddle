@@ -567,3 +567,12 @@ def test_waiting_list_cleanup_tonight(tmp_path):
         st = dict(c.execute("SELECT id, state FROM staged_forms"))
     assert sorted([st[a], st[b]]) == sorted([st[r1], st[r2]]) == ["READY_TO_SUBMIT", "SKIPPED"]  # one of each pair stays
     assert st[g] == st[v] == "MANUAL_APPLY"
+
+
+def test_gender_tags_and_job_site_names():
+    from src.automation import company_rules as cr
+    assert cr.norm_title("Senior Data Engineer (m/f/d)") == cr.norm_title("Senior Data Engineer")
+    assert cr.employer_name("ReliefWeb", "mailto:jobs@farsightafrica.com") == "Farsightafrica"
+    assert cr.employer_name("M", "https://jobs.lever.co/m-kopa/1") == "M KOPA"
+    assert cr.employer_name(None, "mailto:connect@digitalmasterminds.online") == "Digitalmasterminds"
+    assert cr.employer_name("Oyster", "https://jobs.ashbyhq.com/oyster/1") == "Oyster"

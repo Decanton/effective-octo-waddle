@@ -18,8 +18,29 @@ def norm_company(name: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", n).strip()
 
 
+GENDER_TAG = re.compile(r"\(\s*[mfwdx]\s*/\s*[mfwdx](\s*/\s*[mfwdx])?\s*\)|\b(all genders|m/f/d|f/m/x|m/w/d)\b", re.I)
+JOB_SITES = re.compile(r"^(reliefweb|linkedin|indeed|glassdoor|brightermonday|fuzu|myjobmag|jobberman|careerjet|jooble|"
+                       r"kenyajob|jobwebkenya|corporate staffing|career point kenya|opportunities for young kenyans|"
+                       r"remotive|jobicy|himalayas|wellfound|workable)$", re.I)
+
+
 def norm_title(title: str | None) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+    t = GENDER_TAG.sub(" ", title or "")
+    return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+
+
+def employer_name(company: str | None, form_url: str | None) -> str | None:
+    """The real employer: a job site's name, a one-letter fragment ('M' for M-KOPA) or a blank is
+    replaced by the company in the application address (the email's domain or the board's slug)."""
+    c = (company or "").strip()
+    if c and len(norm_company(c)) > 2 and not JOB_SITES.match(norm_company(c)):
+        return c
+    key = employer_key(form_url)
+    if not key:
+        return c or None
+    if c and len(norm_company(c)) <= 2 and not key.startswith(norm_company(c).replace(" ", "")):
+        return c
+    return key.replace("-", " ").replace("_", " ").title().replace("Kopa", "KOPA") if key else c or None
 
 
 ATS_SLUG = re.compile(r"(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|"
@@ -107,6 +128,7 @@ def prune_ready(conn, cfg: dict | None) -> int:
     fixed = []
     for r in rows:  # titles saved before the clean-up existed ('Jobs similar to')
         t, c = fix_title_company(r["title"], r["company"])
+        c = employer_name(c, r["form_url"])
         if (t, c) != (r["title"], r["company"]):
             conn.execute("UPDATE jobs SET title = ?, company = ? WHERE id = ?", (t, c, r["job_id"]))
         fixed.append({**dict(r), "title": t, "company": c})
