@@ -1,9 +1,10 @@
 # How far the agent goes on its own. Edit and save; the next run uses it.
 
 # From this time on nothing is sent automatically: complete applications wait on the review page
-# for you to press Submit (Kelly, 2026-11-19: send everything tonight, check them yourself from tomorrow).
-# Leave empty to keep sending automatically.
-review_from: "2026-11-20T09:00:00+03:00"
+# for you to press Submit. Empty: complete applications and email applications are sent by the agent.
+# History: review from 2026-11-20; Kelly turned automatic sending back on 2026-12-09 ("from today fill
+# the forms and send them, also send emails ... no human intervention").
+review_from: ""
 
 schedule:
   # While the review page is open (START_SPRINT.bat --review), it starts the full run by itself
