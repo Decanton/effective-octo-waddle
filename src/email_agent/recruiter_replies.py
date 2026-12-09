@@ -92,6 +92,26 @@ def machine_sender(from_addr: str, subject: str = "") -> bool:
                 or PLATFORM_SUBJECT.search(subject or "") or INTERVIEW_PLATFORM.search(subject or ""))
 
 
+# Newsletters, adverts and portal notices that slip past the header check. Automatic replies skip
+# them; they wait on the Recruiter emails tab instead.
+BULK_BODY = re.compile(r"unsubscribe|view (this )?(e-?mail )?in (your )?browser|manage (your )?(e-?mail )?preferences|"
+                       r"update your (e-?mail )?preferences|opt[- ]out|you are receiving this|you received this (e-?mail|message)|"
+                       r"this (e-?mail|message) was sent to|no longer wish to receive|add us to your address book", re.I)
+BULK_SUBJECT = re.compile(r"verif(y|ication)|finish (setting up )?your profile|complete your profile|progress update|"
+                          r"newsletter|webinar|masterclass|master'?s|mba\b|scholarship|admissions?|enrol|"
+                          r"new features?|what'?s new|% off|discount|offer ends|last chance|limited time|"
+                          r"e-?recruitment|\botp\b|one[- ]time|security (alert|code)|sign[- ]in", re.I)
+JOB_WORDS = re.compile(r"\b(your application|applied|application for|the (role|position)|interview|shortlist|"
+                       r"vacancy|candidacy|your cv|your resume|r[eé]sum[eé]|hiring|recruit)", re.I)
+
+
+def looks_bulk(row) -> bool:
+    keys = row.keys() if hasattr(row, "keys") else []
+    subject = str(row["subject"] or "") if "subject" in keys else ""
+    body = str(row["body_text"] or "") if "body_text" in keys else ""
+    return bool(BULK_SUBJECT.search(subject) or BULK_BODY.search(body[-4000:]) or BULK_BODY.search(body[:1500]))
+
+
 def about_you(conn, row) -> bool:
     """Automatic replies only go to mail that is clearly about you: it names you, or it comes from
     a company you applied to. Anything else waits on the Recruiter emails tab."""
@@ -103,8 +123,8 @@ def about_you(conn, row) -> bool:
         names = []
     keys = row.keys() if hasattr(row, "keys") else []
     text = " ".join(str(row[k] or "") for k in ("subject", "body_text") if k in keys)
-    if any(re.search(r"\b" + re.escape(n) + r"\b", text, re.I) for n in names):
-        return True
+    if any(re.search(r"\b" + re.escape(n) + r"\b", text, re.I) for n in names) and JOB_WORDS.search(text):
+        return True  # names you AND is about a job (a newsletter saying "Hi Dickens" isn't enough)
     domain = (row["from_addr"] or "").split("@")[-1].lower()
     base = domain.split(".")[-2] if domain.count(".") >= 1 else domain
     if len(base) < 3:
@@ -139,6 +159,11 @@ def auto_send(conn, cfg: dict, smtp_factory=None) -> dict:
             continue
         if row["from_addr"] == own or replied:
             out["waiting"] += 1  # already answered this person today; you decide on a second reply
+            continue
+        if looks_bulk(row):
+            out["waiting"] += 1
+            log.info("Not replying automatically to %s (%s): looks like a newsletter, advert or notice.",
+                     row["from_addr"], row["subject"])
             continue
         if not about_you(conn, row):
             out["waiting"] += 1  # not clearly about your application: you decide

@@ -285,3 +285,19 @@ def test_backend_token_must_match(tmp_path):
         assert not b.healthy()
     finally:
         b.stop(grace=0)
+
+
+def test_auto_replies_skip_newsletters_and_notices():
+    from src.email_agent import recruiter_replies as rr
+    bulk = [
+        {"subject": "Finish your profile on rex.zone", "body_text": "Hi Dickens, one more step."},
+        {"subject": "Your ALX progress update", "body_text": "Hi Dickens"},
+        {"subject": "Explore the CEMS Master's", "body_text": "Dear Dickens, apply now."},
+        {"subject": "New in the app", "body_text": "Hi Dickens ... Click here to unsubscribe."},
+        {"subject": "E-Recruitment account verification", "body_text": "Your code is 1234"},
+    ]
+    for row in bulk:
+        assert rr.looks_bulk(row), row["subject"]
+    real = {"subject": "Interview for the Data Engineer role", "body_text": "Hi Dickens, thanks for your application."}
+    assert not rr.looks_bulk(real)
+    assert rr.JOB_WORDS.search(real["body_text"]) and not rr.JOB_WORDS.search("Hi Dickens, see our new features")
