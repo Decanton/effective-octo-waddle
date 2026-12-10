@@ -36,9 +36,59 @@ class FabricationError(RuntimeError):
     """Raised when the CV would contain text that is not in the profile."""
 
 
+
+def _merge(base: dict, extra: dict) -> dict:
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
 def load_profile(path: Path = PROFILE_PATH) -> dict:
+    """master_profile.json, plus your private details from master_profile.local.json (date of birth,
+    references, emergency contact...). The local file stays on your laptop: it is never committed or
+    overwritten by an update."""
     with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+        profile = json.load(fh)
+    for local in (path.with_name(path.stem + ".local.json"), _extra_path()):
+        if local is None or not local.exists():
+            continue
+        try:
+            with open(local, encoding="utf-8") as fh:
+                _overlay(profile, json.load(fh))
+        except (OSError, ValueError):
+            pass
+    return profile
+
+
+SCREENING_KEYS = {"has_drivers_license", "driving_licence", "drivers_license", "languages", "highest_education",
+                  "willing_to_relocate"}
+
+
+def _extra_path() -> Path | None:
+    """Desktop\\JobSprintAgent\\data\\personal_extra.json: never in git, never touched by updates."""
+    try:
+        from ..workspace import FOLDER_NAME, find_desktop
+        return find_desktop() / FOLDER_NAME / "data" / "personal_extra.json"
+    except Exception:
+        return None
+
+
+def _overlay(profile: dict, extra: dict) -> None:
+    """Nested sections merge in place; loose top-level facts (date_of_birth, nationality...) go to
+    `personal`, and the screening ones to `screening_answers` too."""
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(profile.get(k), dict):
+            _merge(profile[k], v)
+        elif k in profile and k not in ("languages",):
+            profile[k] = v
+        else:
+            profile.setdefault("personal", {})[k] = v
+            if k in SCREENING_KEYS:
+                key = "has_drivers_license" if k in ("driving_licence", "drivers_license") else k
+                profile.setdefault("screening_answers", {})[key] = v
 
 
 def _stem(word: str) -> str:

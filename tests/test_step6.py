@@ -301,3 +301,21 @@ def test_auto_replies_skip_newsletters_and_notices():
     real = {"subject": "Interview for the Data Engineer role", "body_text": "Hi Dickens, thanks for your application."}
     assert not rr.looks_bulk(real)
     assert rr.JOB_WORDS.search(real["body_text"]) and not rr.JOB_WORDS.search("Hi Dickens, see our new features")
+
+
+def test_private_profile_details_and_new_rules(tmp_path, monkeypatch):
+    import json
+    from src.cv_tailor import single_template_tailor as t
+    from src.intelligence.answer_engine import AnswerEngine, Question
+    extra = tmp_path / "personal_extra.json"
+    extra.write_text(json.dumps({"date_of_birth": "1997-09-10", "postal_code": "00800", "nationality": "Kenyan",
+                                 "driving_licence": "Yes", "references": [{"name": "A"}]}), encoding="utf-8")
+    monkeypatch.setattr(t, "_extra_path", lambda: extra)
+    p = t.load_profile()
+    assert p["personal"]["postal_code"] == "00800" and p["screening_answers"]["has_drivers_license"] == "Yes"
+    e = AnswerEngine(p, use_llm=False)
+    ask = lambda label, opts=(): e.answer(Question(label=label, kind="select" if opts else "text", required=True, options=list(opts))).value
+    assert ask("Nationality") == "Kenyan"
+    assert ask("Post Code") == "00800"
+    assert ask("What is your highest completed qualification?", ["Matric", "Diploma", "Bachelor's degree", "Master's degree"]) == "Bachelor's degree"
+    assert ask("Date of birth") == "1997-09-10"

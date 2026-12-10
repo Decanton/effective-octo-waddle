@@ -24,7 +24,7 @@ log = logging.getLogger("jobsprint")
 
 APP_DIR = Path(__file__).resolve().parents[1]
 MARKER = ".installed_commit"
-SKIP = {".git", ".env", ".env.example", ".venv", "venv", "__pycache__", ".pytest_cache", "_backups", MARKER}
+SKIP = {".git", ".env", ".env.example", ".venv", "venv", "__pycache__", ".pytest_cache", "_backups", MARKER, "master_profile.local.json"}
 
 
 def _cfg() -> dict:

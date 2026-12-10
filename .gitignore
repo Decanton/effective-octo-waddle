@@ -8,3 +8,6 @@ __pycache__/
 # self-update
 _backups/
 .installed_commit
+
+# private profile details stay on the laptop
+config/master_profile.local.json

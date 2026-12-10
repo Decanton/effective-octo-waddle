@@ -26,8 +26,14 @@ from . import human_assist_interceptor as hia
 
 log = logging.getLogger("jobsprint")
 
-MODAL = ".jobs-easy-apply-modal, [data-test-modal-id='easy-apply-modal'], div[role='dialog']"
-APPLY_BTN = "button.jobs-apply-button, button[aria-label*='Easy Apply' i], button[aria-label*='Apply to' i], button[aria-label*='Apply on company' i]"
+MODAL = (".jobs-easy-apply-modal, [data-test-modal-id='easy-apply-modal'], div[role='dialog'], [role='dialog'], "
+         ".artdeco-modal, [data-sdui-screen*='apply' i], form[data-live-test-easy-apply], .jobs-easy-apply-content")
+APPLY_BTN = ("button.jobs-apply-button, button[aria-label*='Easy Apply' i], button[aria-label*='Apply to' i], "
+             "button[aria-label*='Apply on company' i], a[aria-label*='Easy Apply' i], a[href*='/apply/'][href*='openSDUIApplyFlow']")
+# LinkedIn's own markers on the step buttons; also found outside a dialog (the newer full-page apply flow).
+STEP_BTN = ("[data-easy-apply-next-button], [data-live-test-easy-apply-next-button], [data-live-test-easy-apply-review-button], "
+            "[data-live-test-easy-apply-submit-button], button[aria-label*='next step' i], button[aria-label*='review your application' i], "
+            "button[aria-label*='submit application' i]")
 SENT = re.compile(r"application (was )?sent|your application was sent|application submitted|you applied|applied \d+ (seconds?|minutes?) ago", re.I)
 CHECKPOINT = re.compile(r"/checkpoint/|/authwall|security verification|let'?s do a quick security check", re.I)
 def inside(sel: str) -> str:
@@ -97,8 +103,29 @@ def _visible(loc):
         return []
 
 
+def _scope(page) -> str:
+    """The Easy Apply window, or the page itself when LinkedIn shows the form full-page."""
+    for m in MODAL.split(","):
+        if _visible(page.locator(m.strip())):
+            return m.strip()
+    return "main" if _visible(page.locator("main")) else "body"
+
+
+def _wait_for_form(page, timeout_ms: int = 15000) -> bool:
+    """LinkedIn's apply window loads late: wait until a step button shows up."""
+    waited = 0
+    while waited < timeout_ms:
+        if _visible(page.locator(STEP_BTN)) or _button(page, r"submit application|continue to next step|review your application|^\s*next\s*$|^\s*review\s*$"):
+            return True
+        page.wait_for_timeout(500)
+        waited += 500
+    return False
+
+
 def _button(page, rx: str):
-    for el in _visible(page.locator(inside("button"))):
+    els = _visible(page.locator(inside("button")))
+    els += _visible(page.locator(STEP_BTN))
+    for el in els:
         try:
             text = " ".join([(el.get_attribute("aria-label") or ""), el.inner_text() or ""])
         except Exception:
@@ -140,7 +167,7 @@ def external_target(page):
 
 
 def _fill_step(page, engine, job, cv_path, answers, missing) -> None:
-    for f in form_fields.discover(page, MODAL):
+    for f in form_fields.discover(page, _scope(page)):
         loc = page.locator(f'[data-jsa="{f["id"]}"]') if f["kind"] not in ("radio", "checkboxes") else None
         if f["kind"] == "file":
             ok = form_fields.fill_field(page, f, str(cv_path))
@@ -177,6 +204,16 @@ def _untick_follow(page) -> None:
             continue
 
 
+def _dump(ws, page, name: str) -> None:
+    """Screenshot and HTML of a form the agent couldn't read, in the logs folder, to fix it from."""
+    try:
+        base = ws.logs / f"linkedin_{name}"
+        page.screenshot(path=str(base) + ".png", timeout=10000)
+        (base.parent / (base.name + ".html")).write_text(f"<!-- {page.url} -->\n" + page.content()[:400000], encoding="utf-8")
+    except Exception:
+        pass
+
+
 def _discard(page) -> None:
     try:
         d = _button(page, r"^dismiss|dismiss$")
@@ -199,6 +236,7 @@ def apply(page, conn, ws, job: dict, cv_id: int, cv_path, engine, max_steps: int
         return "none"
     btn[0].click()
     page.wait_for_timeout(2000)
+    _wait_for_form(page)
     answers, missing = [], []
     for _step in range(max_steps):
         if hia.detect(page) == "captcha":
@@ -211,7 +249,7 @@ def apply(page, conn, ws, job: dict, cv_id: int, cv_path, engine, max_steps: int
         if submit is not None:
             if missing:
                 break
-            problems = form_fields.verify(page, (), MODAL)
+            problems = form_fields.verify(page, (), _scope(page))
             if problems:
                 missing += problems
                 break
@@ -241,12 +279,16 @@ def apply(page, conn, ws, job: dict, cv_id: int, cv_path, engine, max_steps: int
         nxt = _button(page, r"continue to next step|review your application|^\s*next\s*$|^\s*review\s*$")
         if nxt is None:
             missing.append("LinkedIn's form had no Next or Submit button")
+            _dump(ws, page, f"easy_apply_{jid}")
             break
-        before = page.locator(MODAL).first.inner_text() if page.locator(MODAL).count() else ""
+        scope = _scope(page)
+        before = page.locator(scope).first.inner_text() if page.locator(scope).count() else ""
         nxt.click()
         _pause()
-        errs = _visible(page.locator(MODAL).first.locator(ERR)) if page.locator(MODAL).count() else []
-        after = page.locator(MODAL).first.inner_text() if page.locator(MODAL).count() else ""
+        _wait_for_form(page, 8000)
+        scope = _scope(page)
+        errs = _visible(page.locator(scope).first.locator(ERR)) if page.locator(scope).count() else []
+        after = page.locator(scope).first.inner_text() if page.locator(scope).count() else ""
         if errs and after == before:
             missing += [e.inner_text().strip()[:120] for e in errs[:5]] or ["LinkedIn didn't accept a step"]
             break

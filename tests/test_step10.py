@@ -576,3 +576,37 @@ def test_gender_tags_and_job_site_names():
     assert cr.employer_name("M", "https://jobs.lever.co/m-kopa/1") == "M KOPA"
     assert cr.employer_name(None, "mailto:connect@digitalmasterminds.online") == "Digitalmasterminds"
     assert cr.employer_name("Oyster", "https://jobs.ashbyhq.com/oyster/1") == "Oyster"
+
+
+# LinkedIn's newer flow: the form loads late, full-page (no dialog), with data-* step buttons.
+JOB_SDUI = (JOB.replace('aria-label="Continue to next step" ', 'data-easy-apply-next-button ')
+               .replace('aria-label="Review your application" ', 'data-live-test-easy-apply-review-button ')
+               .replace('aria-label="Submit application" ', 'data-live-test-easy-apply-submit-button ')
+               .replace("""function openModal(){ document.getElementById('root').innerHTML = '<div class="jobs-easy-apply-modal" role="dialog"><button aria-label="Dismiss">x</button><div id=s></div></div>'; render(); }""",
+                        """function openModal(){ setTimeout(() => { document.getElementById('root').innerHTML = '<main><div id=s></div></main>'; render(); }, 3000); }"""))
+
+
+@needs_browser
+def test_easy_apply_full_page_late_form(tmp_path, monkeypatch):
+    from src.automation import form_stager
+    from src.automation import linkedin_easy_apply as lea
+    from src.automation.browser_manager import browser
+    from src.cv_tailor.single_template_tailor import load_profile
+    from src.intelligence.answer_engine import AnswerEngine
+    assert "jobs-easy-apply-modal" not in JOB_SDUI.split("function openModal")[1].split("}")[0]
+    monkeypatch.setenv("JOBSPRINT_HEADLESS", "1")
+    monkeypatch.setattr(lea, "signed_in", lambda page: True)
+    ws = ensure_workspace(tmp_path / "JobSprintAgent")
+    db.init_db(ws.db_path)
+    with db.session(ws.db_path) as c:
+        jid = c.execute("INSERT INTO jobs(source,url,title,company,status,first_seen_at,updated_at,description) VALUES (?,?,?,?,?,?,?,?)",
+                        ("linkedin", "https://www.linkedin.com/jobs/view/4492045816/", "Data Analyst", "Acme", "QUALIFIED",
+                         db.now_iso(), db.now_iso(), "SQL, Python")).lastrowid
+    profile = load_profile()
+    with browser(ws) as ctx, db.session(ws.db_path) as c:
+        ctx.route("**/*", lambda r: r.fulfill(body=JOB_SDUI, content_type="text/html"))
+        page = ctx.new_page()
+        job = dict(c.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone())
+        state = form_stager.stage_job(page, c, ws, job, AnswerEngine(profile, use_llm=False), profile)
+        row = c.execute("SELECT * FROM staged_forms WHERE job_id = ?", (jid,)).fetchone()
+        assert state == "SUBMITTED", row["missing_json"]
