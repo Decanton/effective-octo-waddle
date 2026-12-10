@@ -190,7 +190,26 @@ def _allowed_texts(profile: dict) -> set[str]:
         allowed.add(f"{e['institution']}, {e['location']}")
         allowed |= {f"•\t{d['text']}" for d in e["details"]}
     allowed |= {f"•\t{c['text']}" for c in profile["certifications"]}
+    refs = referees(profile)
+    if refs:
+        allowed.add("REFEREES")
+        for r in refs:
+            allowed |= {r["name"], r["line"], r["contact"]}
     return allowed
+
+
+def referees(profile: dict) -> list[dict]:
+    """Your referees from personal_extra.json, as {name, line, contact}. Empty when none are saved."""
+    refs = profile.get("references") or profile.get("personal", {}).get("references") or []
+    out = []
+    for r in refs if isinstance(refs, list) else []:
+        if not isinstance(r, dict) or not r.get("name"):
+            continue
+        org = r.get("organisation") or r.get("organization") or r.get("org") or r.get("company")
+        role = ", ".join(v for v in (r.get("title") or r.get("role"), org) if v)
+        contact = " | ".join(v for v in (r.get("email"), r.get("phone")) if v)
+        out.append({"name": r["name"], "line": role, "contact": contact})
+    return out
 
 
 def _skill_line_ok(profile: dict, text: str) -> bool:
@@ -270,6 +289,15 @@ def render(profile: dict, cv: TailoredCV, out_path: Path, template: Path = TEMPL
     add("CERTIFICATIONS", "CV Heading")
     for c in cv.certifications:
         add(f"•\t{c}", "CV Bullet")
+
+    refs = referees(profile)
+    if refs:
+        add("REFEREES", "CV Heading")
+        for r in refs:
+            add(r["name"], "CV Role")
+            for line in (r["line"], r["contact"]):
+                if line:
+                    add(line, "CV Company")
 
     verify_no_fabrication(profile, doc)
     out_path = Path(out_path)

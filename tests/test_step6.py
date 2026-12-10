@@ -319,3 +319,17 @@ def test_private_profile_details_and_new_rules(tmp_path, monkeypatch):
     assert ask("Post Code") == "00800"
     assert ask("What is your highest completed qualification?", ["Matric", "Diploma", "Bachelor's degree", "Master's degree"]) == "Bachelor's degree"
     assert ask("Date of birth") == "1997-09-10"
+
+
+def test_cv_lists_referees_from_private_details(tmp_path, monkeypatch):
+    import json
+    from docx import Document
+    from src.cv_tailor import single_template_tailor as t
+    extra = tmp_path / "personal_extra.json"
+    extra.write_text(json.dumps({"references": [{"name": "Ref One", "title": "Engineer", "organisation": "Org",
+                                                 "email": "r1@example.com", "phone": "+254 700 000 000"},
+                                                {"name": "Ref Two", "phone": "+254 711 111 111"}]}), encoding="utf-8")
+    monkeypatch.setattr(t, "_extra_path", lambda: extra)
+    out, _ = t.build_cv("", tmp_path / "cv.docx", track="general")
+    text = [p.text for p in Document(str(out)).paragraphs]
+    assert "REFEREES" in text and "Engineer, Org" in text and "r1@example.com | +254 700 000 000" in text and "Ref Two" in text
