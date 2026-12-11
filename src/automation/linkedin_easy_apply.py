@@ -179,6 +179,8 @@ def open_job(page, job: dict) -> str:
     """'easy', 'external', 'applied', 'checkpoint' or 'none'. Leaves the page on the job post."""
     page.goto(job_url(job.get("url") or ""), wait_until="domcontentloaded")
     page.wait_for_timeout(2500)
+    from .cookie_banner import dismiss
+    dismiss(page)
     if CHECKPOINT.search(page.url) or CHECKPOINT.search((page.inner_text("body") or "")[:2000]):
         return "checkpoint"
     body = page.inner_text("body") or ""

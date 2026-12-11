@@ -488,3 +488,36 @@ def test_daily_run_refuses_to_start_twice(tmp_path, monkeypatch):
     (ws.data / "sprint.lock").write_text(str(__import__("os").getpid()))  # a live process holds it
     assert run_sprint.main(["--no-review"]) == 1
     assert (ws.data / "sprint.lock").exists()  # the other run's lock is left alone
+
+
+@pytest.mark.skipif(not _browser_ok(), reason="Playwright browser not installed")
+def test_cookie_banner_cleared_and_icon_google_button_behind_it(tmp_path, monkeypatch):
+    from src.automation import cookie_banner, google_signin
+    from src.automation.browser_manager import browser
+    monkeypatch.setenv("JOBSPRINT_HEADLESS", "1")
+    ws = ensure_workspace(tmp_path / "JobSprintAgent")
+    banner = ("<div id=cb style='position:fixed;inset:0;background:#fff;z-index:99'><p>We use cookies to improve your experience.</p>"
+              "<button onclick=\"window.choice='accept';cb.remove()\">Accept all</button>"
+              "<button onclick=\"window.choice='reject';cb.remove()\">Reject all</button></div>")
+    pages = {
+        "https://jobs.example.test/login": banner + "<form><p>By signing in you agree to our privacy policy.</p>"
+            "<button type=button onclick=\"window.formok=1\">OK</button></form>"
+            "<a class='social-btn' href='https://accounts.google.com/o/oauth2/auth'><img src='/img/google-logo.svg' alt='' style='width:40px;height:40px;display:inline-block'></a>",
+        "https://accounts.google.com/o/oauth2/auth": "<div data-email='me@example.com' onclick=\"location='https://jobs.example.test/apply'\">Me</div>",
+        "https://jobs.example.test/apply": "<form><label for=a>First Name</label><input id=a></form>",
+        "https://jobs.example.test/accept-only": "<div style='position:fixed;bottom:0' class='cookie-notice'>This site uses cookies. <button onclick=\"window.choice='accept'\">Got it</button></div>"
+            "<form><button type=button onclick=\"window.formok=1\">OK</button></form>",
+    }
+    with browser(ws) as ctx:
+        ctx.route("**/*", lambda r: r.fulfill(body=pages.get(r.request.url.split("?")[0], "<p>404</p>"), content_type="text/html"))
+        page = ctx.new_page()
+        page.goto("https://jobs.example.test/login")
+        assert google_signin.try_google(page, "me@example.com") == "ok"
+        assert page.url == "https://jobs.example.test/apply"
+        page.goto("https://jobs.example.test/login")
+        assert cookie_banner.dismiss(page) == "rejected" and page.evaluate("window.choice") == "reject"
+        assert page.evaluate("window.formok") is None  # the form's own OK is never pressed
+        page.goto("https://jobs.example.test/accept-only")
+        assert cookie_banner.dismiss(page) == "accepted" and page.evaluate("window.formok") is None
+        page.set_content("<p>No banner here</p><button>OK</button>")
+        assert cookie_banner.dismiss(page) is None

@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from .. import database as db
 from ..cv_tailor.single_template_tailor import build_cv, load_profile
 from ..intelligence.answer_engine import AnswerEngine
-from . import email_apply, form_fields
+from . import cookie_banner, email_apply, form_fields
 from . import human_assist_interceptor as hia
 from . import linkedin_easy_apply as lea
 
@@ -164,6 +164,7 @@ def _settle(page):
     except Exception:
         pass
     page.wait_for_timeout(1500)
+    cookie_banner.dismiss(page)
 
 
 def _wait_form_ready(page, timeout_ms: int = 25000) -> None:
@@ -471,6 +472,7 @@ def stage_job(page, conn, ws, job: dict, engine: AnswerEngine, profile: dict) ->
             return _needs_login(conn, jid, cv_id, page.url)
         url = page.url
         hia.pause()
+    cookie_banner.dismiss(page)
     _wait_form_ready(page)
     fields = form_fields.discover(page)
     if not fields:

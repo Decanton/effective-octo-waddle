@@ -51,6 +51,8 @@ def submit(ws, staged_id: int, overrides: dict | None = None, consents: list[str
         page = ctx.pages[-1] if ctx.pages else ctx.new_page()  # the agent's own tab
         page.goto(row["form_url"], wait_until="domcontentloaded")
         page.wait_for_timeout(2500)
+        from .cookie_banner import dismiss
+        dismiss(page)
         from .form_stager import _closed
         if _closed(page) and not form_fields.discover(page):
             with db.session(ws.db_path) as conn:

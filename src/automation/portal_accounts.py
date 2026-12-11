@@ -109,6 +109,8 @@ def _settle(page) -> None:
     page.wait_for_timeout(1500)
     _try(lambda: page.wait_for_load_state("networkidle", timeout=10000))
     page.wait_for_timeout(1000)
+    from .cookie_banner import dismiss
+    _try(lambda: dismiss(page))
 
 
 def _label_for(page, el) -> str:
