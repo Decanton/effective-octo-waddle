@@ -122,9 +122,49 @@ def _wait_for_form(page, timeout_ms: int = 15000) -> bool:
     return False
 
 
+class _InFrame:
+    """LinkedIn's newer UI draws the apply window inside an iframe (data-testid="interop-iframe").
+    This looks like a page to the form filler: locators and scripts run in the frame, typing uses the page."""
+    def __init__(self, frame, page):
+        self._frame, self._page = frame, page
+
+    def __getattr__(self, name):
+        return getattr(self._page if name in ("keyboard", "mouse", "context", "url", "screenshot") else self._frame, name)
+
+
+FRAMES = "iframe[data-testid='interop-iframe'], iframe[src*='/preload/'], iframe[src*='apply' i]"
+
+
+def _find_root(page, timeout_ms: int = 15000):
+    """The page, or the LinkedIn iframe, that holds the Easy Apply steps."""
+    waited = 0
+    while waited < timeout_ms:
+        if _has_steps(page):
+            return page
+        for fr in page.frames[1:]:
+            try:
+                if "linkedin.com" not in (fr.url or "") and not (fr.url or "").startswith(("about:", "/")) \
+                        and urlparse(fr.url).netloc != urlparse(page.url).netloc:
+                    continue  # ad and tracking frames
+                view = _InFrame(fr, page)
+                if _has_steps(view):
+                    return view
+            except Exception:
+                continue
+        page.wait_for_timeout(500)
+        waited += 500
+    return page
+
+
+def _has_steps(root) -> bool:
+    return bool(_visible(root.locator(STEP_BTN))) or _button(root, r"submit application|continue to next step|review your application|^\s*next\s*$|^\s*review\s*$") is not None
+
+
 def _button(page, rx: str):
     els = _visible(page.locator(inside("button")))
     els += _visible(page.locator(STEP_BTN))
+    if isinstance(page, _InFrame):  # the frame holds only the apply window, so any of its buttons counts
+        els += _visible(page.locator("button"))
     for el in els:
         try:
             text = " ".join([(el.get_attribute("aria-label") or ""), el.inner_text() or ""])
@@ -210,6 +250,9 @@ def _dump(ws, page, name: str) -> None:
         base = ws.logs / f"linkedin_{name}"
         page.screenshot(path=str(base) + ".png", timeout=10000)
         (base.parent / (base.name + ".html")).write_text(f"<!-- {page.url} -->\n" + page.content()[:400000], encoding="utf-8")
+        for i, fr in enumerate(page.frames[1:], 1):  # the apply window may live in an iframe
+            if "linkedin.com" in (fr.url or "") or (fr.url or "").startswith("about:"):
+                (base.parent / f"{base.name}_frame{i}.html").write_text(f"<!-- {fr.url} -->\n" + fr.content()[:400000], encoding="utf-8")
     except Exception:
         pass
 
@@ -236,30 +279,30 @@ def apply(page, conn, ws, job: dict, cv_id: int, cv_path, engine, max_steps: int
         return "none"
     btn[0].click()
     page.wait_for_timeout(2000)
-    _wait_for_form(page)
+    root = _find_root(page)
     answers, missing = [], []
     for _step in range(max_steps):
         if hia.detect(page) == "captcha":
-            _discard(page)
+            _discard(root)
             missing.append("LinkedIn showed a security check")
             break
-        _fill_step(page, engine, job, cv_path, answers, missing)
-        _untick_follow(page)
-        submit = _button(page, r"submit application")
+        _fill_step(root, engine, job, cv_path, answers, missing)
+        _untick_follow(root)
+        submit = _button(root, r"submit application")
         if submit is not None:
             if missing:
                 break
-            problems = form_fields.verify(page, (), _scope(page))
+            problems = form_fields.verify(root, (), _scope(root))
             if problems:
                 missing += problems
                 break
             submit.click()
-            page.wait_for_timeout(3000)
+            root.wait_for_timeout(3000)
             try:
-                page.wait_for_function("re => new RegExp(re, 'i').test(document.body.innerText)", arg=SENT.pattern, timeout=15000)
+                root.wait_for_function("re => new RegExp(re, 'i').test(document.body.innerText)", arg=SENT.pattern, timeout=15000)
             except Exception:
                 pass
-            body = page.inner_text("body") or ""
+            body = (root.inner_text("body") or "") + "\n" + (page.inner_text("body") if root is not page else "")
             m = SENT.search(body)
             receipt = {"method": "linkedin_easy_apply", "url": url, "submitted_at": db.now_iso(),
                        "confirmation": body[max(0, m.start() - 60): m.end() + 120].strip() if m else None}
@@ -269,30 +312,30 @@ def apply(page, conn, ws, job: dict, cv_id: int, cv_path, engine, max_steps: int
                                                           json.dumps(receipt), None if m else "Pressed Submit on LinkedIn; no confirmation seen."))
             db.set_job_status(conn, jid, "SUBMITTED", "LinkedIn Easy Apply" + ("" if m else " (no confirmation seen)"))
             db.audit(conn, "linkedin_easy_apply" if m else "form_submitted_unconfirmed", url, f"{job['title']} @ {job.get('company')}")
-            for el in _visible(page.locator("button[aria-label*='Dismiss' i]")):
+            for el in _visible(root.locator("button[aria-label*='Dismiss' i]")):
                 try:
                     el.click()
                 except Exception:
                     pass
             log.info("  LinkedIn Easy Apply sent: %s @ %s", job["title"][:60], job.get("company"))
             return state
-        nxt = _button(page, r"continue to next step|review your application|^\s*next\s*$|^\s*review\s*$")
+        nxt = _button(root, r"continue to next step|review your application|^\s*next\s*$|^\s*review\s*$")
         if nxt is None:
             missing.append("LinkedIn's form had no Next or Submit button")
             _dump(ws, page, f"easy_apply_{jid}")
             break
-        scope = _scope(page)
-        before = page.locator(scope).first.inner_text() if page.locator(scope).count() else ""
+        scope = _scope(root)
+        before = root.locator(scope).first.inner_text() if root.locator(scope).count() else ""
         nxt.click()
         _pause()
-        _wait_for_form(page, 8000)
-        scope = _scope(page)
-        errs = _visible(page.locator(scope).first.locator(ERR)) if page.locator(scope).count() else []
-        after = page.locator(scope).first.inner_text() if page.locator(scope).count() else ""
+        _wait_for_form(root, 8000)
+        scope = _scope(root)
+        errs = _visible(root.locator(scope).first.locator(ERR)) if root.locator(scope).count() else []
+        after = root.locator(scope).first.inner_text() if root.locator(scope).count() else ""
         if errs and after == before:
             missing += [e.inner_text().strip()[:120] for e in errs[:5]] or ["LinkedIn didn't accept a step"]
             break
-    _discard(page)
+    _discard(root)
     conn.execute("INSERT INTO staged_forms(job_id, cv_id, form_url, answers_json, missing_json, state, created_at, error) VALUES (?,?,?,?,?,?,?,?)",
                  (jid, cv_id, url, json.dumps(answers), json.dumps(missing), "NEEDS_USER_INPUT", db.now_iso(),
                   "LinkedIn Easy Apply needs answers the agent doesn't have; the draft was discarded. Add them to your profile and the next run retries."))

@@ -610,3 +610,41 @@ def test_easy_apply_full_page_late_form(tmp_path, monkeypatch):
         state = form_stager.stage_job(page, c, ws, job, AnswerEngine(profile, use_llm=False), profile)
         row = c.execute("SELECT * FROM staged_forms WHERE job_id = ?", (jid,)).fetchone()
         assert state == "SUBMITTED", row["missing_json"]
+
+
+# LinkedIn's 2026 UI: the apply window lives in a hidden same-origin iframe that shows on click,
+# with plain text buttons and no dialog or aria labels.
+STEPS_ONLY = (JOB.split("<div id=root></div>")[0].split("<h1>")[0] + "<div id=root></div>" + "<script>" + JOB.split("<script>")[1])
+STEPS_ONLY = (STEPS_ONLY.replace('aria-label="Continue to next step" ', '').replace('aria-label="Review your application" ', '')
+              .replace('aria-label="Submit application" ', '')
+              .replace("""function openModal(){ document.getElementById('root').innerHTML = '<div class="jobs-easy-apply-modal" role="dialog"><button aria-label="Dismiss">x</button><div id=s></div></div>'; render(); }""",
+                       """function openModal(){ document.getElementById('root').innerHTML = '<div id=s></div>'; render(); }"""))
+JOB_IFRAME = """<html><body><h1>Data Analyst</h1>
+<button type=button aria-label="Easy Apply to this job" onclick="setTimeout(() => { const f = document.getElementById('ia'); f.style.opacity = 1; f.style.zIndex = 5; f.contentWindow.openModal(); }, 1500)">Easy Apply</button>
+<iframe id=ia data-testid="interop-iframe" src="/preload/?_bprMode=vanilla" style="opacity:0;z-index:-1;width:100vw;height:100vh;position:fixed;top:0;left:0;border:0;background:white"></iframe>
+</body></html>"""
+
+
+@needs_browser
+def test_easy_apply_inside_interop_iframe(tmp_path, monkeypatch):
+    from src.automation import form_stager
+    from src.automation import linkedin_easy_apply as lea
+    from src.automation.browser_manager import browser
+    from src.cv_tailor.single_template_tailor import load_profile
+    from src.intelligence.answer_engine import AnswerEngine
+    monkeypatch.setenv("JOBSPRINT_HEADLESS", "1")
+    monkeypatch.setattr(lea, "signed_in", lambda page: True)
+    ws = ensure_workspace(tmp_path / "JobSprintAgent")
+    db.init_db(ws.db_path)
+    with db.session(ws.db_path) as c:
+        jid = c.execute("INSERT INTO jobs(source,url,title,company,status,first_seen_at,updated_at,description) VALUES (?,?,?,?,?,?,?,?)",
+                        ("linkedin", "https://www.linkedin.com/jobs/view/4492045817/", "Data Analyst", "Acme", "QUALIFIED",
+                         db.now_iso(), db.now_iso(), "SQL, Python")).lastrowid
+    profile = load_profile()
+    with browser(ws) as ctx, db.session(ws.db_path) as c:
+        ctx.route("**/*", lambda r: r.fulfill(body=STEPS_ONLY if "/preload/" in r.request.url else JOB_IFRAME, content_type="text/html"))
+        page = ctx.new_page()
+        job = dict(c.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone())
+        state = form_stager.stage_job(page, c, ws, job, AnswerEngine(profile, use_llm=False), profile)
+        row = c.execute("SELECT * FROM staged_forms WHERE job_id = ?", (jid,)).fetchone()
+        assert state == "SUBMITTED", row["missing_json"]
