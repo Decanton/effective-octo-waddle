@@ -148,3 +148,54 @@ def test_48h_window_and_ai_training_first():
     assert out["b"]["priority_score"] > out["a"]["priority_score"]
     yday = (datetime.now(mb.NAIROBI) - timedelta(days=1)).date().isoformat()
     assert 24 <= mb.age_of(yday) <= 48 and mb.age_of((datetime.now(mb.NAIROBI) - timedelta(days=2)).date().isoformat()) > 48
+
+
+def test_email_address_must_belong_to_this_job():
+    from src.automation import email_apply
+    job = {"title": "Assistant Package Manager, Civil and Structural Works", "company": "Aga Khan Development Network"}
+    page = ("Assistant Package Manager, Civil and Structural Works. Aga Khan Development Network. Apply online.\n" + "x " * 600 +
+            "\nRelated jobs: Sales Executive at Twyford Tile. Send your CV and cover letter to hrkisumu@twyfordtile.com\n")
+    assert email_apply.find_apply_email(page, job, strict=True) is None
+    own = page + "\nInterested candidates should send their CV to recruitment@akdn.org"
+    assert email_apply.find_apply_email(own, job, strict=True)["to"] == "recruitment@akdn.org"
+    desc = "Data Analyst at Acme Ltd. Interested candidates should send their CV and cover letter to acme.hr@gmail.com"
+    assert email_apply.find_apply_email(desc, {"title": "Data Analyst", "company": "Acme Ltd"})["to"] == "acme.hr@gmail.com"
+    assert email_apply.employer_domain("careers@msvlgroup.com", "MSVL Group")
+    assert not email_apply.employer_domain("hr@suss.co.ke", "Solvo Global")
+
+
+def test_email_send_refuses_general_calls_and_a_second_mail_to_one_inbox(tmp_path, monkeypatch):
+    import json
+    from src import database as db
+    from src.automation import email_apply
+    from src.workspace import ensure_workspace
+    ws = ensure_workspace(tmp_path / "JobSprintAgent")
+    db.init_db(ws.db_path)
+    cvp = ws.tailored_cvs / "cv.docx"
+    cvp.write_bytes(b"x")
+    with db.session(ws.db_path) as c:
+        ids, cv = [], None
+        for title in ("Mechanical Technician", "Electrician Technician", "Submit CVs - Latest Recruitment"):
+            jid = c.execute("INSERT INTO jobs(source,url,title,company,status,first_seen_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                            ("x", f"https://x.test/{title}", title, "MSVL Group", "READY_TO_SUBMIT", db.now_iso(), db.now_iso())).lastrowid
+            if cv is None:
+                cv = c.execute("INSERT INTO tailored_cvs(job_id, track, docx_path, created_at) VALUES (?,'general',?,?)", (jid, str(cvp), db.now_iso())).lastrowid
+            ans = [{"label": "To", "value": "careers@msvlgroup.com"}, {"label": "Subject", "value": "Application"},
+                   {"label": "Cover letter", "value": "Dear team, hello."}]
+            ids.append(c.execute("INSERT INTO staged_forms(job_id, cv_id, form_url, answers_json, missing_json, state, created_at) VALUES (?,?,?,?,?,?,?)",
+                                 (jid, cv, "mailto:careers@msvlgroup.com", json.dumps(ans), "[]", "READY_TO_SUBMIT", db.now_iso())).lastrowid)
+        c.execute("UPDATE staged_forms SET state='SUBMITTED', submitted_at=datetime('now') WHERE id = ?", (ids[0],))
+    monkeypatch.setenv("EMAIL_ADDRESS", "me@example.com")
+    monkeypatch.setenv("EMAIL_APP_PASSWORD", "x")
+    sent = []
+
+    class S:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def login(self, *a): pass
+        def send_message(self, m): sent.append(m)
+    r2 = email_apply.send(ws, ids[1], smtp_factory=S)
+    r3 = email_apply.send(ws, ids[2], smtp_factory=S)
+    assert not r2["ok"] and "already got an application" in r2["error"]
+    assert not r3["ok"] and "general CV call" in r3["error"]
+    assert not sent

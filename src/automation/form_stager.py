@@ -410,7 +410,7 @@ def stage_job(page, conn, ws, job: dict, engine: AnswerEngine, profile: dict) ->
         if res:
             return res
     if not direct:  # "send your CV to hr@..." in the job post
-        found = email_apply.find_apply_email(job.get("description") or "")
+        found = email_apply.find_apply_email(job.get("description") or "", job)
         if found:
             return email_apply.stage(conn, ws, job, cv_id, cv_path, cv.track, found, profile)
     active = page
@@ -423,7 +423,7 @@ def stage_job(page, conn, ws, job: dict, engine: AnswerEngine, profile: dict) ->
         url, active = _follow(page, job)
     if not url:
         try:
-            found = email_apply.find_apply_email(active.inner_text("body", timeout=3000))
+            found = email_apply.find_apply_email(active.inner_text("body", timeout=3000), job, strict=True)
         except Exception:
             found = None
         if found:
