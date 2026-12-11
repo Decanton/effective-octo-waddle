@@ -23,7 +23,7 @@ auto_submit:
   per_site_default: 5
   per_site_per_day: {}
   # Never send more than this many applications in one day.
-  max_per_day: 60
+  max_per_day: 80  # raised 2026-12-11: Kelly's target is 150 applications a day
   # Only send on these application systems (their forms are standard and
   # show a clear "application received" page).
   only_hosts: [greenhouse.io, lever.co, ashbyhq.com, workable.com, smartrecruiters.com, jobvite.com,
@@ -43,7 +43,7 @@ email_applications:
   # true: sent automatically. false: they wait on the review page for Submit.
   enabled: true
   # Never email more than this many applications in one day.
-  max_per_day: 40
+  max_per_day: 50  # raised 2026-12-11 (target 150/day)
 
 google_sign_in:
   # When a job site wants an account, click its "Continue with Google" button and
@@ -148,7 +148,7 @@ linkedin_easy_apply:
   # Easy Apply jobs are filled and sent right away; "Apply on company site" jobs are followed
   # to the employer's form. Steps are human-paced.
   enabled: true
-  max_per_day: 40
+  max_per_day: 50  # raised 2026-12-11 (target 150/day)
 
 company_limits:
   # At most `max` applications to one company in `days` days. Companies that state their own
